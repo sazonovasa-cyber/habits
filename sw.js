@@ -1,6 +1,6 @@
 // Офлайн-кэш: после первого открытия приложение работает без интернета.
 // Меняйте номер версии, когда обновляете файлы, чтобы телефон взял новые.
-const VERSION = 'habits-v1';
+const VERSION = 'habits-v2';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
