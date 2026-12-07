@@ -172,6 +172,19 @@ nav.tabs button[aria-current="page"]{color:var(--accent-text);background:color-m
 .toast{background:var(--fg);color:var(--bg);border-radius:18px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .toast .grow{font-weight:600}
 .toast button{min-height:40px;padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--bg) 20%,transparent);font-weight:700;color:inherit}
+
+/* fine overlay */
+.fine-back{position:fixed;inset:0;z-index:100;background:rgba(8,10,8,.78);display:grid;place-items:center;padding:20px max(20px,env(safe-area-inset-left,0px))}
+.fine{background:var(--surface);color:var(--fg);border-radius:28px;padding:24px 22px;max-width:420px;width:100%;display:flex;flex-direction:column;gap:14px;box-shadow:0 20px 60px rgba(0,0,0,.4);max-height:90%;overflow-y:auto}
+.fine h2{font-size:1.5rem;font-weight:800;color:var(--bad);letter-spacing:-.02em}
+.fine .sum{font-size:2.6rem;font-weight:800;letter-spacing:-.03em;color:var(--bad);line-height:1}
+.fine ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.fine li{display:flex;justify-content:space-between;gap:12px;background:var(--surface2);border-radius:12px;padding:8px 12px;font-size:.92rem}
+.fine input{height:52px;border-radius:14px;border:2px solid var(--line);background:var(--bg);padding:0 14px;width:100%;font-size:1.1rem;text-align:center;letter-spacing:.08em}
+.fine .err{color:var(--bad);font-weight:600;min-height:1.3em;text-align:center;font-size:.92rem}
+.fine.shake{animation:shake .35s}
+@keyframes shake{20%{transform:translateX(-10px)}40%{transform:translateX(10px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+@media (prefers-reduced-motion:reduce){.fine.shake{animation:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media (max-width:380px){.stat b{font-size:1.3rem}.top{flex-wrap:wrap}}
 </style>
@@ -186,6 +199,19 @@ nav.tabs button[aria-current="page"]{color:var(--accent-text);background:color-m
 <script>
 (function(){
 'use strict';
+/* ===================== НАСТРОЙКИ ШТРАФОВ (меняйте здесь) ===================== */
+const FINES={
+  enabled:true,                 // false = штрафы выключены совсем
+  reading:50,                   // штраф за пропущенный день чтения, ₽
+  other:25,                     // штраф за каждую другую привычку, ₽ за день
+  code:'1234',                  // код, который вводят после «оплаты»
+  payee:'любимого сына',        // кому «переводят»
+  currency:'₽',
+  readingMatch:/чтен|книг/i,    // как узнать привычку «чтение» по названию
+  skipExempt:true               // true = если нажато «Пропустить», штрафа нет
+};
+/* =============================================================================== */
+
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -423,6 +449,7 @@ function setView(){
     <div class="btns"><button class="btn ghost" data-act="export">Сохранить копию</button><button class="btn ghost" data-act="import">Загрузить копию</button></div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
     <p class="small muted" id="saveInfo">${saveText()}</p></div>
+  ${S.fines&&S.fines.count?`<div class="panel"><h2>Штрафы</h2><p class="small muted">Оплачено ${S.fines.count} ${pl(S.fines.count,['раз','раза','раз'])} на сумму ${S.fines.paid} ${FINES.currency}.</p></div>`:''}
   ${arch.length?`<div class="panel"><h2>Архив привычек</h2><p class="small muted">История этих привычек сохранена в календаре.</p>${arch.map(h=>`<div class="row"><span>${esc(h.icon)} ${esc(h.name)}</span><span class="spacer"></span><button class="pill" data-act="restore" data-h="${h.id}">Вернуть</button></div>`).join('')}</div>`:''}`;
 }
 
@@ -576,8 +603,61 @@ function tick(){
 }
 setInterval(tick,15000);
 
+
+/* ---------- fines ---------- */
+function pendingFines(){
+  if(!FINES.enabled)return null;
+  S.fines=S.fines||{checked:null,paid:0,count:0};
+  const t=TODAY(),y=addDays(t,-1);
+  const from=S.fines.checked?addDays(S.fines.checked,1):earliestDay();
+  const rows={};let total=0,missedSlots=0,slots=0;
+  for(let d=from;d<=y;d=addDays(d,1)){
+    habitsOn(d).forEach(h=>{
+      slots++;
+      const st=status(h,d);
+      if(st==='miss'||(st==='skip'&&!FINES.skipExempt)){
+        const amt=FINES.readingMatch.test(h.name)?FINES.reading:FINES.other;
+        const r=rows[h.id]=rows[h.id]||{name:h.name,icon:h.icon,days:0,per:amt,sum:0};
+        r.days++;r.sum+=amt;total+=amt;missedSlots++;
+      }
+    });
+  }
+  if(!total)return null;
+  return {rows:Object.values(rows),total,upTo:y,everything:missedSlots===slots};
+}
+function checkFines(){
+  if(document.getElementById('fineBack'))return;
+  const p=pendingFines();
+  if(!p)return;
+  const el=document.createElement('div');el.className='fine-back';el.id='fineBack';
+  el.innerHTML=`<div class="fine" role="alertdialog" aria-modal="true" aria-labelledby="fineTitle" id="fineBox">
+    <h2 id="fineTitle">Штраф!</h2>
+    <p>${p.everything?'Ты ничего не трекал.':'Не всё отмечено.'} За это облагается штрафом:</p>
+    <ul>${p.rows.map(r=>`<li><span>${esc(r.icon)} ${esc(r.name)}${r.days>1?' · '+r.days+' дн. × '+r.per:''}</span><b class="num">${r.sum} ${FINES.currency}</b></li>`).join('')}</ul>
+    <div class="sum num">${p.total} ${FINES.currency}</div>
+    <p>Переведи на карту ${esc(FINES.payee)} и введи код, чтобы продолжить.</p>
+    <input id="fineCode" type="text" inputmode="text" autocomplete="off" autocapitalize="off" placeholder="Код" aria-label="Код">
+    <div class="err" id="fineErr" aria-live="polite"></div>
+    <button class="btn" id="fineBtn">Я оплатил</button></div>`;
+  document.body.appendChild(el);
+  const go=()=>{
+    const v=document.getElementById('fineCode').value.trim().toLowerCase();
+    if(v===String(FINES.code).trim().toLowerCase()){
+      S.fines.checked=p.upTo;S.fines.paid=(S.fines.paid||0)+p.total;S.fines.count=(S.fines.count||0)+1;
+      changed();el.remove();render();toast('Штраф оплачен. '+cap(FINES.payee)+' доволен');
+    }else{
+      document.getElementById('fineErr').textContent='Неверный код';
+      const b=document.getElementById('fineBox');b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');
+    }
+  };
+  document.getElementById('fineBtn').onclick=go;
+  document.getElementById('fineCode').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkFines()});
+setInterval(checkFines,60000);
+
 /* ---------- start ---------- */
-applySkin();render();tick();
+applySkin();render();tick();checkFines();
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 try{if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js'))}catch(e){}
 })();
